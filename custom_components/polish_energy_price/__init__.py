@@ -39,7 +39,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     from .deposit_statistics import DepositStatisticsManager
 
     coordinator = EnergyPriceCoordinator(hass, entry)
-    await coordinator.async_initialize()
+    cached = await coordinator.async_initialize()
     cost_statistics = ExternalCostStatisticsManager(hass, entry, coordinator)
     compensation_statistics = RcemCompensationStatisticsManager(
         hass, entry, coordinator
@@ -48,9 +48,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     entry.runtime_data = PolishEnergyPriceRuntimeData(
         coordinator, cost_statistics, compensation_statistics, deposit_statistics
     )
-    await cost_statistics.async_refresh()
-    await compensation_statistics.async_refresh()
-    await deposit_statistics.async_refresh()
+
+    async def refresh_all() -> None:
+        if cached:
+            await coordinator.async_refresh()
+        await cost_statistics.async_refresh()
+        await compensation_statistics.async_refresh()
+        await deposit_statistics.async_refresh()
+
+    if cached:
+        entry.async_create_background_task(
+            hass, refresh_all(), f"polish_energy_price_startup_{entry.entry_id}"
+        )
+    else:
+        await refresh_all()
     entry.async_on_unload(
         async_track_time_interval(
             hass, cost_statistics.async_refresh, timedelta(hours=1)

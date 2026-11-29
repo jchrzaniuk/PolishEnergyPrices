@@ -82,8 +82,12 @@ class EnergyPriceCoordinator(DataUpdateCoordinator[EnergyPriceData]):
         )
         self.data = self.engine.initial_data()
 
-    async def async_initialize(self) -> None:
-        """Load the last valid result before contacting official sources."""
+    async def async_initialize(self) -> bool:
+        """Load the last valid result before contacting official sources.
+
+        Return True when the cache was restored; the caller then refreshes
+        in the background so a slow source cannot stall HA startup.
+        """
 
         stored = await self.store.async_load()
         if stored is not None:
@@ -95,7 +99,10 @@ class EnergyPriceCoordinator(DataUpdateCoordinator[EnergyPriceData]):
                     self.operator,
                     self.group,
                 )
+            else:
+                return True
         await self.async_config_entry_first_refresh()
+        return False
 
     async def _get_bytes(
         self, url: str, limit: int, *, referer: str | None = None

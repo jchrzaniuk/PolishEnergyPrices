@@ -7,10 +7,12 @@ from dataclasses import replace
 from datetime import date, datetime, timedelta
 import json
 import unittest
+from unittest.mock import patch
 
 from custom_components.polish_energy_price.forecast import build_forecast
 from custom_components.polish_energy_price.kompas import local_day_for_key
 from custom_components.polish_energy_price.official import (
+    DocumentLink,
     TAURON_G13S_PAGE,
     TAURON_G14DYNAMIC_PRICE_LIST,
 )
@@ -58,6 +60,55 @@ class SourceEngineTests(unittest.TestCase):
         self.assertEqual("bundled", refreshed.source)
         self.assertIn("brak odpowiedzi", refreshed.error or "")
         self.assertIn("brak odpowiedzi", refreshed.official_error or "")
+
+    def test_unchanged_osd_document_is_not_parsed_again(self) -> None:
+        """Issue #10: re-parsing the OSD PDF on every start stalled HA."""
+
+        engine = EnergyPriceSourceEngine("pge", "G11", "regulated")
+        module = "custom_components.polish_energy_price.source_engine"
+        document = DocumentLink("https://osd.example/taryfa-2026.pdf", "Taryfa")
+        cogeneration = DocumentLink("https://eli.example/kog.pdf", "Kog")
+        parsed: list[str] = []
+
+        async def fetch(url, *_args, **_kwargs):
+            return b"%PDF" if url.endswith(".pdf") else b"page"
+
+        async def run_sync(function, *args):
+            parsed.append(function.__name__)
+            if function.__name__ == "parse_distribution_pdf":
+                return dict(engine.tariff.distribution_net)
+            if function.__name__ == "parse_quality_rate_pdf":
+                return 0.0332
+            return 0.003
+
+        now = datetime(2026, 7, 31, 12, tzinfo=WARSAW)
+        with (
+            patch(f"{module}.discover_distribution_document", return_value=document),
+            patch(f"{module}.discover_quality_document", return_value=document),
+            patch(f"{module}.oze_rate_from_page", return_value=0.0073),
+            patch(
+                f"{module}.cogeneration_document_from_eli",
+                return_value=cogeneration,
+            ),
+        ):
+            first = asyncio.run(
+                engine._refresh_official(
+                    engine.initial_data(), now.isoformat(), fetch, run_sync, now
+                )
+            )
+            self.assertIn("parse_distribution_pdf", parsed)
+            parsed.clear()
+            later = now + timedelta(hours=12)
+            second = asyncio.run(
+                engine._refresh_official(
+                    first, later.isoformat(), fetch, run_sync, later
+                )
+            )
+        self.assertEqual([], parsed)
+        self.assertEqual(first.distribution_net, second.distribution_net)
+        self.assertEqual(first.system_net, second.system_net)
+        self.assertIsNone(second.official_error)
+        self.assertEqual(later.isoformat(), second.official_last_checked)
 
     def test_newer_revision_replaces_zones_and_bumps_last_updated(self) -> None:
         engine = EnergyPriceSourceEngine(

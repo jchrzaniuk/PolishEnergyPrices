@@ -116,6 +116,12 @@ class EnergyPriceData:
         )
 
 
+PGE_QUALITY_WARNING = (
+    "PGE: dokument pośredni ma stawkę sprzed 1.02.2026; "
+    "zachowano ostatnią zweryfikowaną stawkę jakościową"
+)
+
+
 class EnergyPriceSourceEngine:
     """Refresh and validate prices without depending on an automation platform."""
 
@@ -782,53 +788,60 @@ class EnergyPriceSourceEngine:
             changed = False
             warning: str | None = None
             quality_source_url = quality_document.url
-            distribution_content = await fetch_bytes(
-                distribution_document.url,
-                MAX_PDF_BYTES,
-                referer=operator_page_url,
-            )
-            parsed = await run_sync(
-                parse_distribution_pdf,
-                distribution_content,
-                self.operator,
-                self.group,
-                self.tariff.zones,
-                year,
-            )
-            parsed_distribution = self.validate_distribution(parsed)
-            changed = changed or distribution != parsed_distribution
-            changed = changed or (
-                current.distribution_source_url != distribution_document.url
-            )
-            distribution = parsed_distribution
-
-            quality_content = distribution_content
-            if quality_document.url != distribution_document.url:
-                quality_content = await fetch_bytes(
-                    quality_document.url,
+            # The annual OSD document is large and slow to parse; re-read it
+            # only when the operator publishes a different one (issue #10).
+            if (
+                current.distribution_source_url == distribution_document.url
+                and current.valid_from == f"{year}-01-01"
+            ):
+                quality_source_url = current.system_source_url
+                if quality_source_url != quality_document.url:
+                    warning = PGE_QUALITY_WARNING
+            else:
+                distribution_content = await fetch_bytes(
+                    distribution_document.url,
                     MAX_PDF_BYTES,
                     referer=operator_page_url,
                 )
-            quality = await run_sync(parse_quality_rate_pdf, quality_content, year)
-            if (
-                self.operator == "pge"
-                and year == 2026
-                and now.date() >= date(2026, 2, 1)
-                and quality != 0.0332
-            ):
-                quality = float((system or {})["quality"])
-                quality_source_url = current.system_source_url
-                warning = (
-                    "PGE: dokument pośredni ma stawkę sprzed 1.02.2026; "
-                    "zachowano ostatnią zweryfikowaną stawkę jakościową"
+                parsed = await run_sync(
+                    parse_distribution_pdf,
+                    distribution_content,
+                    self.operator,
+                    self.group,
+                    self.tariff.zones,
+                    year,
                 )
-            quality_changed = (
-                float((system or {}).get("quality", -1)) != quality
-                or current.system_source_url != quality_source_url
-            )
-            system = dict(system or {})
-            system["quality"] = quality
-            changed = changed or quality_changed
+                parsed_distribution = self.validate_distribution(parsed)
+                changed = changed or distribution != parsed_distribution
+                changed = changed or (
+                    current.distribution_source_url != distribution_document.url
+                )
+                distribution = parsed_distribution
+
+                quality_content = distribution_content
+                if quality_document.url != distribution_document.url:
+                    quality_content = await fetch_bytes(
+                        quality_document.url,
+                        MAX_PDF_BYTES,
+                        referer=operator_page_url,
+                    )
+                quality = await run_sync(parse_quality_rate_pdf, quality_content, year)
+                if (
+                    self.operator == "pge"
+                    and year == 2026
+                    and now.date() >= date(2026, 2, 1)
+                    and quality != 0.0332
+                ):
+                    quality = float((system or {})["quality"])
+                    quality_source_url = current.system_source_url
+                    warning = PGE_QUALITY_WARNING
+                quality_changed = (
+                    float((system or {}).get("quality", -1)) != quality
+                    or current.system_source_url != quality_source_url
+                )
+                system = dict(system or {})
+                system["quality"] = quality
+                changed = changed or quality_changed
 
             oze_page = (await fetch_bytes(OZE_RATES_PAGE, MAX_PAGE_BYTES)).decode(
                 "utf-8", errors="replace"
