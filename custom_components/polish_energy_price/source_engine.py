@@ -843,10 +843,19 @@ class EnergyPriceSourceEngine:
                 system["quality"] = quality
                 changed = changed or quality_changed
 
-            oze_page = (await fetch_bytes(OZE_RATES_PAGE, MAX_PAGE_BYTES)).decode(
-                "utf-8", errors="replace"
-            )
-            oze = oze_rate_from_page(oze_page, year)
+            # BIP URE now and then serves a page without the rate table; one
+            # retry rides that out without warning about a transient glitch.
+            for attempt in (1, 2):
+                try:
+                    oze_page = (
+                        await fetch_bytes(OZE_RATES_PAGE, MAX_PAGE_BYTES)
+                    ).decode("utf-8", errors="replace")
+                    oze = oze_rate_from_page(oze_page, year)
+                    break
+                except Exception as err:  # noqa: BLE001 - retried once
+                    if attempt == 2:
+                        raise
+                    self.logger.debug("BIP URE OZE fetch failed, retrying: %s", err)
             if system.get("oze") != oze:
                 system["oze"] = oze
                 changed = True

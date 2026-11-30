@@ -110,6 +110,51 @@ class SourceEngineTests(unittest.TestCase):
         self.assertIsNone(second.official_error)
         self.assertEqual(later.isoformat(), second.official_last_checked)
 
+    def test_oze_page_is_retried_exactly_once(self) -> None:
+        engine = EnergyPriceSourceEngine("pge", "G11", "regulated")
+        module = "custom_components.polish_energy_price.source_engine"
+        document = DocumentLink("https://osd.example/taryfa-2026.pdf", "Taryfa")
+        now = datetime(2026, 7, 31, 12, tzinfo=WARSAW)
+        current = replace(
+            engine.initial_data(),
+            distribution_source_url=document.url,
+            system_source_url=document.url,
+            cogeneration_source_url="https://eli.example/kog.pdf",
+            valid_from="2026-01-01",
+        )
+
+        async def fetch(*_args, **_kwargs):
+            return b"page"
+
+        async def run_sync(function, *args):
+            return function(*args)
+
+        for oze_results, error in (
+            ([ValueError("Brak stawki OZE"), 0.0073], None),
+            ([ValueError("Brak stawki OZE")] * 2 + [0.0073], "Brak stawki OZE"),
+        ):
+            with (
+                patch(f"{module}.discover_distribution_document", return_value=document),
+                patch(f"{module}.discover_quality_document", return_value=document),
+                patch(
+                    f"{module}.oze_rate_from_page", side_effect=oze_results
+                ) as oze_rate,
+                patch(
+                    f"{module}.cogeneration_document_from_eli",
+                    return_value=DocumentLink(current.cogeneration_source_url, "K"),
+                ),
+            ):
+                result = asyncio.run(
+                    engine._refresh_official(
+                        current, now.isoformat(), fetch, run_sync, now
+                    )
+                )
+            self.assertEqual(2, oze_rate.call_count)
+            if error is None:
+                self.assertIsNone(result.official_error)
+            else:
+                self.assertIn(error, result.official_error or "")
+
     def test_newer_revision_replaces_zones_and_bumps_last_updated(self) -> None:
         engine = EnergyPriceSourceEngine(
             "tauron", "G14dynamic", "tauron_g14dynamic"
