@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 import unittest
 
 from custom_components.polish_energy_price.deposit import (
@@ -11,6 +12,7 @@ from custom_components.polish_energy_price.deposit import (
     expiry_refund,
     inflow,
     monthly_inflows,
+    nearest_expiry,
     opening_from_invoice,
     opening_tranches,
     parse_tranches,
@@ -210,3 +212,37 @@ class SimulationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NearestExpiryTests(unittest.TestCase):
+    zones = {
+        "day": SimpleNamespace(zone_name="Dzień", energy=1.0, distribution=0.4),
+        "night": SimpleNamespace(zone_name="Noc", energy=0.5, distribution=0.15),
+    }
+
+    def test_loss_is_what_exceeds_cost_so_far_and_refund(self) -> None:
+        result = nearest_expiry(tranche("2025-12", 1000.0, 1000.0), "2026-12", 600.0, self.zones)
+        self.assertEqual(200.0, result["Szacowany zwrot [PLN]"])
+        self.assertEqual(200.0, result["Szacowana utrata depozytu [PLN]"])
+        self.assertTrue(result["Wygasa w bieżącym miesiącu"])
+        self.assertEqual([], result["Uwagi"])
+        self.assertEqual(
+            {
+                "Dzień": {"Energia do wykorzystania [kWh]": 200.0, "Koszt z własnej kieszeni [PLN/kWh]": 0.4},
+                "Noc": {"Energia do wykorzystania [kWh]": 400.0, "Koszt z własnej kieszeni [PLN/kWh]": 0.15},
+            },
+            result["Strefy"],
+        )
+
+    def test_no_loss_once_cost_reaches_the_refund_cap(self) -> None:
+        result = nearest_expiry(tranche("2025-12", 1000.0, 1000.0), "2026-12", 850.0, self.zones)
+        self.assertEqual(0.0, result["Szacowana utrata depozytu [PLN]"])
+
+    def test_later_expiry_and_estimated_energy_value_add_notes(self) -> None:
+        estimated = opening_from_invoice({"2026-01": 123.0}, {})[0]
+        self.assertTrue(estimated.estimated)
+        result = nearest_expiry(estimated, "2026-12", 0.0, self.zones)
+        self.assertFalse(result["Wygasa w bieżącym miesiącu"])
+        self.assertEqual(2, len(result["Uwagi"]))
+        self.assertIn("2027-01", result["Uwagi"][0])
+        self.assertIn("kwota / 1,23", result["Uwagi"][1])

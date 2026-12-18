@@ -242,14 +242,18 @@ class DepositStatisticsManager:
         if settings.get(CONF_PRICE_SOURCE) != PRICE_SOURCE_CUSTOM:
             energy_prices = self.coordinator.data.prices
         costs: dict[str, float] = {}
-        for zone, statistic_id in mapped.items():
-            price = price_for_zone(
+        zone_prices = {
+            zone: price_for_zone(
                 self.tariff,
                 zone,
                 custom_energy=energy_prices,
                 distribution_net=self.coordinator.data.distribution_net,
                 system_net=self.coordinator.data.system_total,
-            ).energy
+            )
+            for zone in mapped
+        }
+        for zone, statistic_id in mapped.items():
+            price = zone_prices[zone].energy
             for month, kwh in imported[statistic_id].items():
                 costs[month] = costs.get(month, 0.0) + kwh * price
 
@@ -283,6 +287,7 @@ class DepositStatisticsManager:
         return {
             "tranches": tranches,
             "cost": costs.get(current, 0.0),
+            "zone_prices": zone_prices,
             "inflow": inflow_so_far,
             "month": current,
             "source": "invoice" if invoice else "balance",

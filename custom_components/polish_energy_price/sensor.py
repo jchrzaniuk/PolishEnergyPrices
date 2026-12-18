@@ -36,7 +36,7 @@ from .const import (
     PRICE_SOURCE_CUSTOM,
 )
 from .coordinator import EnergyPriceCoordinator
-from .deposit import expires_after, expiry_refund
+from .deposit import expires_after, nearest_expiry
 from .export_price import ExportPrice, export_price_at, upcoming_export_periods
 from .forecast import (
     UNRECORDED_FORECAST_ATTRIBUTES,
@@ -673,11 +673,9 @@ class PolishEnergyDepositSensor(
                 for t in tranches
             ],
             "Najbliższe wygaśnięcie": (
-                {
-                    "Miesiąc": expires_after(nearest),
-                    "Kwota [PLN]": round(nearest.remaining, 2),
-                    "Szacowany zwrot [PLN]": round(expiry_refund(nearest), 2),
-                }
+                nearest_expiry(
+                    nearest, result["month"], result["cost"], result["zone_prices"]
+                )
                 if nearest
                 else None
             ),

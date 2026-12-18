@@ -646,7 +646,18 @@ z przyczyną. Aby wyłączyć czujnik, wyczyść pola transz oraz salda.
 - **Transze** – środki pogrupowane według miesiąca, w którym oddano energię:
   ile zostało i po rozliczeniu którego miesiąca wygasną.
 - **Najbliższe wygaśnięcie** – najstarsza transza, jej kwota i szacowany zwrot,
-  jeśli do tego czasu nic z niej nie zejdzie.
+  jeśli do tego czasu nic z niej nie zejdzie. Do tego:
+  - **Szacowana utrata depozytu** = max(0, kwota − koszt bieżącego miesiąca −
+    20% × wartość energii transzy). Tyle przepadnie, jeśli nie zużyjesz
+    więcej energii. Zużycie tej kwoty kosztuje tylko dystrybucję. Każda
+    złotówka zużyta ponad nią zmniejsza zwrot o złotówkę.
+  - **Strefy** – dla każdej strefy: ile kWh pokrywa ta kwota (utrata / cena
+    energii czynnej brutto) i ile płacisz z własnej kieszeni za kWh (zmienna
+    dystrybucja brutto, bez opłat stałych). Wartości kWh są alternatywne.
+  - **Wygasa w bieżącym miesiącu** i **Uwagi** – gdy transza wygasa później,
+    kolejne miesiące też ją zjedzą, więc utrata jest zawyżona. Gdy wartość
+    energii transzy z faktury jest szacowana (kwota / 1,23), zwrot jest
+    zaniżony, a utrata zawyżona. Obie sytuacje opisuje lista **Uwagi**.
 - **Bieżący miesiąc** – koszt i wpływ od początku miesiąca. Nie zmieniają
   stanu, dopóki miesiąc się nie skończy.
 - **Saldo startowe**, **Miesiąc salda startowego** i **Źródło salda

@@ -15,6 +15,10 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
 from datetime import date
 import re
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .tariff import PriceBreakdown
 
 COEFFICIENT = 1.23
 COEFFICIENT_FROM = "2025-02"
@@ -31,6 +35,8 @@ class Tranche:
     value: float
     remaining: float
     energy_value: float
+    # True when energy_value is the lower bound remaining / coefficient.
+    estimated: bool = False
 
 
 def add_months(month: str, count: int) -> str:
@@ -64,6 +70,53 @@ def expiry_refund(tranche: Tranche) -> float:
     """Refund paid on expiry: the rest, capped at 20% of the energy value."""
 
     return min(tranche.remaining, REFUND_LIMIT * tranche.energy_value)
+
+
+def expiry_loss(tranche: Tranche, cost: float) -> float:
+    """Part of the tranche lost on expiry after ``cost`` more is paid from it."""
+
+    return max(0.0, tranche.remaining - cost - REFUND_LIMIT * tranche.energy_value)
+
+
+def nearest_expiry(
+    nearest: Tranche,
+    month: str,
+    cost: float,
+    zone_prices: Mapping[str, PriceBreakdown],
+) -> dict[str, Any]:
+    """Describe the oldest tranche and what is lost if nothing more is used."""
+
+    expiry = expires_after(nearest)
+    loss = expiry_loss(nearest, cost)
+    notes = []
+    if expiry != month:
+        notes.append(
+            f"Transza wygasa po rozliczeniu {expiry}. Zużycie w kolejnych "
+            "miesiącach (FIFO) zmniejszy tę kwotę, więc wynik jest zawyżony."
+        )
+    if nearest.estimated:
+        divisor = f"{coefficient(nearest.month):.2f}".replace(".", ",")
+        notes.append(
+            f"Wartość energii tej transzy oszacowana jako kwota / {divisor}. "
+            "Rzeczywisty zwrot może być wyższy, a utrata niższa."
+        )
+    return {
+        "Miesiąc": expiry,
+        "Kwota [PLN]": round(nearest.remaining, 2),
+        "Szacowany zwrot [PLN]": round(expiry_refund(nearest), 2),
+        "Szacowana utrata depozytu [PLN]": round(loss, 2),
+        "Wygasa w bieżącym miesiącu": expiry == month,
+        "Strefy": {
+            price.zone_name: {
+                "Energia do wykorzystania [kWh]": (
+                    round(loss / price.energy, 1) if price.energy > 0 else None
+                ),
+                "Koszt z własnej kieszeni [PLN/kWh]": price.distribution,
+            }
+            for price in zone_prices.values()
+        },
+        "Uwagi": notes,
+    }
 
 
 def inflow(month: str, kwh: float, rcem: float) -> Tranche:
@@ -173,14 +226,9 @@ def opening_from_invoice(
     """
 
     return [
-        Tranche(
-            month,
-            amount,
-            amount,
-            inflows[month].energy_value
-            if month in inflows
-            else amount / coefficient(month),
-        )
+        Tranche(month, amount, amount, inflows[month].energy_value)
+        if month in inflows
+        else Tranche(month, amount, amount, amount / coefficient(month), True)
         for month, amount in sorted(remaining.items())
     ]
 
